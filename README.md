@@ -64,7 +64,12 @@ Built with `-tags mget` against a checkout of opensearch-go main at `15c8e47`
 or later, where #1236 merged; no release has it yet. `-mget-driver both`, which
 the suite uses, measures both drivers on one index, alternating between them
 run by run (coordinator then direct, then direct then coordinator), so a laptop
-that gets busier during the runs slows both alike.
+that gets busier during the runs slows both alike. It also takes a comma list,
+and with `-tags mget,mgetfanout`, against main at `6f56413` or later
+([opensearch-go#1240](https://github.com/opensearch-project/opensearch-go/pull/1240)),
+`direct:fewest-nodes` and `direct:least-loaded` pick the shard copies the direct
+driver reads from:
+`-mget-driver coordinator,direct:fewest-nodes,direct:least-loaded`.
 
 | Reported | Why it is there |
 |---|---|

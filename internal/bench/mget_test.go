@@ -145,17 +145,17 @@ func TestPickIDsAreDistinct(t *testing.T) {
 	}
 }
 
-func TestMGetDrivers(t *testing.T) {
-	both, err := mgetDrivers("both")
-	if err != nil || len(both) != 2 || both[0] != opensearchapi.MGetDriverCoordinator || both[1] != opensearchapi.MGetDriverDirect {
+func TestMGetVariants(t *testing.T) {
+	both, err := mgetVariants("both")
+	if err != nil || len(both) != 2 || both[0].String() != "coordinator" || both[1].String() != "direct" {
 		t.Errorf("both: got %v, %v", both, err)
 	}
-	if one, err := mgetDrivers("direct"); err != nil || len(one) != 1 || one[0] != opensearchapi.MGetDriverDirect {
+	if one, err := mgetVariants("direct"); err != nil || len(one) != 1 || one[0].driver != opensearchapi.MGetDriverDirect {
 		t.Errorf("direct: got %v, %v", one, err)
 	}
-	for _, name := range []string{"", "fast"} {
-		if _, err := mgetDrivers(name); err == nil {
-			t.Errorf("%q: want an error", name)
+	for _, spec := range []string{"", "fast", "coordinator,", "direct,direct", "coordinator:least-loaded"} {
+		if _, err := mgetVariants(spec); err == nil {
+			t.Errorf("%q: want an error", spec)
 		}
 	}
 }

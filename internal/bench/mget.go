@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,18 +29,19 @@ func init() { readArms["mget"] = runMGet }
 // direct one: the client, the documents and the order they are asked for are
 // the same.
 //
-// With -mget-driver both, each run measures both drivers on the same index, one
-// after the other, in the order coordinator, direct, then direct, coordinator,
-// and so on, so a machine that gets busier or quieter during the runs moves both
-// drivers' numbers alike.
+// With more than one variant, such as -mget-driver both, each run measures every
+// variant on the same index, one after the other, and each run starts one
+// variant later than the last: coordinator, direct, then direct, coordinator,
+// and so on. A machine that gets busier or quieter during the runs moves every
+// variant's numbers alike.
 func runMGet(ctx context.Context, w io.Writer, cfg Config) error {
-	drivers, err := mgetDrivers(cfg.MGetDriver)
+	variants, err := mgetVariants(cfg.MGetDriver)
 	if err != nil {
 		return err
 	}
 	obs := &mgetCounts{}
 	client, err := newClient(cfg, func(c *opensearchapi.Config) {
-		c.MGet = opensearchapi.MGetConfig{Driver: drivers[0], Observer: obs}
+		c.MGet = opensearchapi.MGetConfig{Driver: variants[0].driver, Observer: obs}
 	})
 	if err != nil {
 		return fmt.Errorf("client: %w", err)
@@ -61,50 +63,91 @@ func runMGet(ctx context.Context, w io.Writer, cfg Config) error {
 	fmt.Fprintf(w, "arm=mget driver=%s docs=%d mgets=%d docs/mget=%d readers=%d shards=%d replicas=%d alias=%t runs=%d (+%d warm-up)\n",
 		cfg.MGetDriver, cfg.Docs, cfg.MGets, cfg.MGetDocs, cfg.Readers, cfg.Shards, cfg.Replicas, cfg.Alias, cfg.Runs, cfg.Warmup)
 
-	results := make(map[opensearchapi.MGetDriver][]ReadResult, len(drivers))
+	results := make(map[string][]ReadResult, len(variants))
 	for i := 1; i <= cfg.Warmup+cfg.Runs; i++ {
-		order := drivers
-		if i%2 == 0 {
-			order = slices.Clone(drivers)
-			slices.Reverse(order)
-		}
-		for _, driver := range order {
-			// The same seed for each driver, so both ask for the same documents.
-			res, err := readPhase(opensearchapi.WithMGetDriver(ctx, driver), client, cfg, target, obs, uint64(i))
+		for k := range variants {
+			v := variants[(i-1+k)%len(variants)]
+			vctx, err := v.context(ctx)
 			if err != nil {
-				return fmt.Errorf("run %d, %s: %w", i, driver, err)
+				return err
 			}
-			label := "run " + driver.String()
+			// The same seed for each variant, so all ask for the same documents.
+			res, err := readPhase(vctx, client, cfg, target, obs, uint64(i))
+			if err != nil {
+				return fmt.Errorf("run %d, %s: %w", i, v, err)
+			}
+			label := "run " + v.String()
 			if i <= cfg.Warmup {
-				label = "warm-up " + driver.String()
+				label = "warm-up " + v.String()
 			} else {
-				results[driver] = append(results[driver], res)
+				results[v.String()] = append(results[v.String()], res)
 			}
 			PrintRead(w, label, res)
 		}
 	}
 
-	for _, driver := range drivers {
-		dcfg := cfg
-		dcfg.MGetDriver = driver.String()
-		SummarizeReads(w, dcfg, results[driver])
+	for _, v := range variants {
+		vcfg := cfg
+		vcfg.MGetDriver = v.String()
+		SummarizeReads(w, vcfg, results[v.String()])
 	}
 	return nil
 }
 
-// mgetDrivers is the drivers -mget-driver names: one, or both for "both".
-func mgetDrivers(name string) ([]opensearchapi.MGetDriver, error) {
-	if name == "both" {
-		return []opensearchapi.MGetDriver{opensearchapi.MGetDriverCoordinator, opensearchapi.MGetDriverDirect}, nil
+// mgetVariant is one way the arm reads: a driver and, for the direct driver, the
+// fan-out that picks the shard copies it reads from. An empty fanOut leaves the
+// client's default.
+type mgetVariant struct {
+	driver opensearchapi.MGetDriver
+	fanOut string
+}
+
+func (v mgetVariant) String() string {
+	if v.fanOut == "" {
+		return v.driver.String()
 	}
-	driver, err := opensearchapi.ParseMGetDriver(name)
-	if err != nil {
-		return nil, err
+	return v.driver.String() + ":" + v.fanOut
+}
+
+// context returns ctx set to read through v.
+func (v mgetVariant) context(ctx context.Context) (context.Context, error) {
+	ctx = opensearchapi.WithMGetDriver(ctx, v.driver)
+	if v.fanOut == "" {
+		return ctx, nil
 	}
-	if driver == opensearchapi.MGetDriverDefault {
-		return nil, fmt.Errorf("-mget-driver must be coordinator, direct or both")
+	return withMGetFanOut(ctx, v.fanOut)
+}
+
+// mgetVariants is the variants -mget-driver names, separated by commas:
+// coordinator, direct, or direct:<fan-out> such as direct:least-loaded, which
+// needs -tags mgetfanout. both is coordinator,direct.
+func mgetVariants(spec string) ([]mgetVariant, error) {
+	if spec == "both" {
+		spec = "coordinator,direct"
 	}
-	return []opensearchapi.MGetDriver{driver}, nil
+	var variants []mgetVariant
+	for name := range strings.SplitSeq(spec, ",") {
+		driverName, fanOut, _ := strings.Cut(name, ":")
+		driver, err := opensearchapi.ParseMGetDriver(driverName)
+		if err != nil {
+			return nil, err
+		}
+		if driver == opensearchapi.MGetDriverDefault {
+			return nil, fmt.Errorf("-mget-driver: %q names no driver; use coordinator, direct or both", name)
+		}
+		if fanOut != "" && driver != opensearchapi.MGetDriverDirect {
+			return nil, fmt.Errorf("-mget-driver: %q: only the direct driver has a fan-out", name)
+		}
+		v := mgetVariant{driver: driver, fanOut: fanOut}
+		if slices.Contains(variants, v) {
+			return nil, fmt.Errorf("-mget-driver: %q named twice", name)
+		}
+		if _, err := v.context(context.Background()); err != nil {
+			return nil, err
+		}
+		variants = append(variants, v)
+	}
+	return variants, nil
 }
 
 // loadForReads fills a fresh index with cfg.Docs documents through the

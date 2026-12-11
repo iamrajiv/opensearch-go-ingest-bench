@@ -67,7 +67,7 @@ func perMGet(n, mgets int64) float64 {
 
 // PrintRead prints one read phase on one line.
 func PrintRead(w io.Writer, label string, r ReadResult) {
-	fmt.Fprintf(w, "%-20s %8.0f docs/s  in %7s  p50=%-8s p99=%-8s requests/mget=%-5.2f sent whole=%-6d nodes/mget=%-5.2f "+
+	fmt.Fprintf(w, "%-28s %8.0f docs/s  in %7s  p50=%-8s p99=%-8s requests/mget=%-5.2f sent whole=%-6d nodes/mget=%-5.2f "+
 		"retries=%-5d via coordinator=%-6d resent=%-4d get tasks/mget=%-5.2f get rejected=%-5d failed=%-4d wrong=%d\n",
 		label, r.DocsPerSec, r.Elapsed.Round(time.Millisecond),
 		r.P50.Round(10*time.Microsecond), r.P99.Round(10*time.Microsecond),

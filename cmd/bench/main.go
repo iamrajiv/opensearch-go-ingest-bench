@@ -45,7 +45,7 @@ func main() {
 	flag.IntVar(&cfg.MGets, "mgets", 20_000, "mget calls per measured run (mget)")
 	flag.IntVar(&cfg.MGetDocs, "mget-docs", 100, "documents per mget (mget)")
 	flag.IntVar(&cfg.Readers, "readers", 16, "goroutines calling MGet at once (mget)")
-	flag.StringVar(&cfg.MGetDriver, "mget-driver", "coordinator", "coordinator, direct, or both, alternating on one index (mget)")
+	flag.StringVar(&cfg.MGetDriver, "mget-driver", "coordinator", "coordinator, direct, both, or a comma list of them, alternating on one index; direct:fewest-nodes or direct:least-loaded with -tags mgetfanout (mget)")
 	flag.BoolVar(&cfg.Alias, "alias", false, "read through an alias of the index, which the client cannot route (mget)")
 	flag.Parse()
 

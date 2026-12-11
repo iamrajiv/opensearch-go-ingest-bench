@@ -56,7 +56,7 @@ type Config struct {
 	MGets      int    // mget calls per measured run
 	MGetDocs   int    // documents per mget
 	Readers    int    // goroutines calling MGet at once
-	MGetDriver string // coordinator | direct
+	MGetDriver string // coordinator | direct | both, or a comma list; direct:<fan-out> with -tags mgetfanout
 	Alias      bool   // read through an alias, which the client cannot route
 }
 
